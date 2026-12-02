@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://lmercer-wasmnotes.onrender.com/">
+  <title>WebAssembly, Canvas 2D and Browser Audio Scheduling for Interactive Apps</title>
+  <meta name="description" content="Technical engineering note from Toronto comparing WebAssembly, Canvas 2D batching, and Web Audio lookahead scheduling on strict frame budgets.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "WebAssembly, Canvas 2D and Browser Audio Scheduling for Interactive Apps",
+    "description": "Engineering architecture analysis covering WebAssembly streaming instantiation, Canvas 2D compositing discipline, and high-precision Web Audio API lookahead clocks.",
+    "datePublished": "2026-12-02",
+    "dateModified": "2026-12-02",
+    "inLanguage": "en-CA",
+    "author": {
+      "@type": "Person",
+      "name": "Liam Mercer",
+      "homeLocation": {
+        "@type": "Place",
+        "name": "Toronto, Canada"
+      }
+    },
+    "about": [
+      {
+        "@type": "Thing",
+        "name": "WebAssembly"
+      },
+      {
+        "@type": "Thing",
+        "name": "Canvas 2D API"
+      },
+      {
+        "@type": "Thing",
+        "name": "Web Audio API"
+      }
+    ]
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --surface: #ffffff;
+      --ink: #0f172a;
+      --muted: #475569;
+      --cobalt: #1e3a8a;
+      --cobalt-soft: #e0e7ff;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --rule: #cbd5e1;
+      --code-bg: #0b1222;
+      --code-ink: #e2e8f0;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.66;
+    }
+    .blueprint-banner {
+      background: var(--ink);
+      color: #f8fafc;
+      border-bottom: 4px solid var(--amber);
+      padding: 2.2rem 1.5rem 2.4rem;
+    }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .spec-tag {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #fde68a;
+      border: 1px solid #d97706;
+      padding: 0.2rem 0.55rem;
+      border-radius: 3px;
+      margin-bottom: 0.9rem;
+    }
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(1.75rem, 3vw, 2.35rem);
+      line-height: 1.22;
+      font-weight: 700;
+      color: #ffffff;
+    }
+    .byline {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 3.5rem;
+    }
+    .abstract-box {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-left: 5px solid var(--cobalt);
+      padding: 1.25rem 1.4rem;
+      margin-bottom: 2rem;
+    }
+    .abstract-box p {
+      margin: 0;
+      color: var(--ink);
+    }
+    .grid-two {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 1.25rem;
+      margin: 1.5rem 0 2rem;
+    }
+    .module-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      padding: 1.25rem 1.35rem;
+    }
+    .module-label {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--amber);
+      font-weight: 700;
+      margin-bottom: 0.35rem;
+    }
+    h2 {
+      margin: 2rem 0 0.75rem;
+      font-size: 1.35rem;
+      color: var(--cobalt);
+      border-bottom: 2px solid var(--cobalt-soft);
+      padding-bottom: 0.3rem;
+    }
+    h3 {
+      margin: 0 0 0.55rem;
+      font-size: 1.08rem;
+      color: var(--ink);
+    }
+    p {
+      margin: 0 0 1rem;
+      color: #1e293b;
+    }
+    a {
+      color: var(--cobalt);
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    a:hover {
+      color: var(--amber);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      margin: 1.25rem 0 1.75rem;
+      font-size: 0.94rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.78rem 0.9rem;
+      border-bottom: 1px solid var(--rule);
+      vertical-align: top;
+    }
+    th {
+      background: var(--cobalt-soft);
+      color: var(--ink);
+      font-weight: 700;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      background: #e2e8f0;
+      color: #0f172a;
+      padding: 0.1rem 0.35rem;
+      border-radius: 3px;
+    }
+    .timing-strip {
+      background: var(--amber-soft);
+      border: 1px solid #f59e0b;
+      padding: 1rem 1.2rem;
+      margin: 1.4rem 0;
+      font-size: 0.95rem;
+    }
+    footer {
+      margin-top: 2.5rem;
+      padding-top: 1.2rem;
+      border-top: 1px solid var(--rule);
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="blueprint-banner">
+    <div class="wrap">
+      <div class="spec-tag">Toronto Runtime Engineering Note | Browser Graphics and Audio</div>
+      <h1>WebAssembly, Canvas 2D and Browser Audio Scheduling for Interactive Apps</h1>
+      <div class="byline">Author: Liam Mercer | Toronto, ON | Published <time datetime="2026-12-02">2026-12-02</time></div>
+    </div>
+  </header>
+
+  <main>
+    <section class="abstract-box" aria-label="Technical summary">
+      <p>Browser applications that pair real-time state updates with responsive sound cues face a narrow execution ceiling. On a standard 60 Hz display, every visual update completes inside 16.67 ms, and on 120 Hz mobile panels across Canada that budget tightens to 8.33 ms. Keeping visual painting smooth while triggering click-free audio requires separating heavy numerical computation from DOM layout and decoupling sound timing from main-thread frame jitter.</p>
+    </section>
+
+    <h2>1. Streaming Compilation for Predictable Compute Modules</h2>
+    <p>When an interactive simulation or digital signal pipeline runs deterministic math every frame, compiling a binary target avoids JavaScript garbage-collection pauses during busy scenes. Following the <a href="https://developer.mozilla.org/en-US/docs/WebAssembly">MDN WebAssembly documentation</a>, production bundles should stream bytecode directly from the network via <code>WebAssembly.instantiateStreaming()</code> paired with the <code>application/wasm</code> response header so the engine begins compiling bytes before the download finishes.</p>
+    <p>Static asset pipelines should also minimize cross-boundary marshalling inside tight loops. Passing typed arrays across linear memory in structured chunks beats frequent per-object calls across the JS interface, keeping cold startup responsive on mid-tier hardware and cellular connections.</p>
+
+    <div class="grid-two">
+      <article class="module-card">
+        <div class="module-label">Subsystem 01 | Render Discipline</div>
+        <h3>Canvas 2D State Batching</h3>
+        <p>Pixel snapping and offscreen pre-rendering prevent blurred primitives and excessive compositor churn on high-DPI displays.</p>
+      </article>
+      <article class="module-card">
+        <div class="module-label">Subsystem 02 | Clock Isolation</div>
+        <h3>Audio Hardware Timebase</h3>
+        <p>The audio clock advances independently of display refresh drops, so cue dispatch belongs on <code>AudioContext.currentTime</code> instead of DOM timers.</p>
+      </article>
+    </div>
+
+    <h2>2. Canvas 2D Layering and Sub-Pixel Alignment</h2>
+    <p>Most frame-time regressions inside 2D interfaces stem from redrawing static backdrops on every tick or clearing giant canvases unnecessarily. Applying the principles in the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API/Tutorial/Optimizing_canvas">MDN guide to optimizing Canvas 2D</a> cuts raster work dramatically:</p>
+    <p>First, cache background grids or chrome onto an offscreen surface once per resize and copy regions instead of re-executing vector paths each frame. Second, floor sprite coordinates to integer device pixels whenever sub-pixel interpolation is unneeded, preventing expensive anti-aliasing passes along straight edges. Third, group identical fill styles and alpha states together so the browser backend avoids repeated state switches mid-frame.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Subsystem</th>
+          <th>Primary Clock or Trigger</th>
+          <th>Common Main-Thread Bottleneck</th>
+          <th>Structural Mitigation</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Compute Kernel</td>
+          <td>Worker message or animation tick</td>
+          <td>Synchronous buffer parsing and GC spikes</td>
+          <td>Streaming compilation and pooled linear memory</td>
+        </tr>
+        <tr>
+          <td>Canvas 2D Surface</td>
+          <td><code>requestAnimationFrame</code> callback</td>
+          <td>Redrawing full layers and unrounded coordinates</td>
+          <td>Layered canvases, pre-rendered sprites, integer snapping</td>
+        </tr>
+        <tr>
+          <td>Audio Pipeline</td>
+          <td><code>AudioContext.currentTime</code> lookahead</td>
+          <td><code>setTimeout</code> drift and sudden gain steps</td>
+          <td>Hardware-clock scheduling and exponential gain ramps</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>3. Lookahead Audio Scheduling and Click-Free Transitions</h2>
+    <p>Scheduling sound effects directly inside JavaScript timers causes audible drift whenever layout or garbage collection briefly stalls the main thread. Instead, the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices">Web Audio API best practices reference</a> prescribes pairing a periodic lookahead timer with precise hardware timestamps such as <code>source.start(targetTime)</code> inside a short horizon.</p>
+    <div class="timing-strip">
+      <strong>Browser autoplay constraint:</strong> User-gesture policies start new audio contexts suspended by default. Always resume the context inside a verified click or keydown handler and ramp gain envelopes with <code>exponentialRampToValueAtTime</code> or <code>linearRampToValueAtTime</code> rather than setting gain to zero abruptly.
+    </div>
+    <p>Finally, treat browser backgrounding as normal lifecycle behaviour. When a user switches tabs, <code>requestAnimationFrame</code> throttles cleanly while active audio nodes may continue running unless explicitly suspended on <code>visibilitychange</code>. Wiring explicit pause transitions ensures visual timelines, compute steps, and sound cues stay synchronized when the viewer returns.</p>
+
+    <footer>
+      <p>Maintained by Liam Mercer (Toronto, ON) as an independent client-side runtime architecture reference.</p>
+    </footer>
+  </main>
+</body>
+</html>
